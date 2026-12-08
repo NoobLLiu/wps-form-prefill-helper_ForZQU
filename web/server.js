@@ -934,6 +934,7 @@ function restoreRuntimeState() {
       savedAt: Number(record.savedAt || 0) || now,
       preview: String(record.preview || ''),
       warning: String(record.warning || ''),
+      lastFormUrl: String(record.lastFormUrl || ''),
     });
   }
 
@@ -1160,7 +1161,15 @@ async function handleApi(req, res, pathname) {
       : '未找到 wps_sid，可能不是有效登录会话。请确认复制的是 f-api.wps.cn（kdocs 为 f-api.kdocs.cn）的 Cookie。';
     const preview = buildCookiePreview(parsed.names);
     const savedAt = Date.now();
-    const record = { cookie, csrf, savedAt, preview, warning };
+    const previous = wpsSessions.get(current.username);
+    const record = {
+      cookie,
+      csrf,
+      savedAt,
+      preview,
+      warning,
+      lastFormUrl: (previous && previous.lastFormUrl) || '',
+    };
     wpsSessions.set(current.username, record);
     data.wpsSessions[current.username] = { ...record };
     await flushSave(true);
@@ -1181,11 +1190,120 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { connected: false, serverNow: Date.now() });
   }
 
+  if (route === 'POST /api/wps/session/check') {
+    const current = requireUser();
+    const body = await readJson(req);
+    const session = wpsSessions.get(current.username);
+    if (!session) {
+      return sendJson(res, 200, {
+        connected: false,
+        valid: false,
+        checkedAt: Date.now(),
+        message: '尚未连接 WPS 会话，请先粘贴 Cookie。',
+        serverNow: Date.now(),
+      });
+    }
+    const rawUrl = String(body.url == null ? '' : body.url).trim() || session.lastFormUrl || '';
+    if (!rawUrl) {
+      return sendJson(res, 200, {
+        connected: true,
+        valid: null,
+        checkedAt: 0,
+        message: '还没有可用于检测的表单链接，请先在第 2 步解析一次表单。',
+        serverNow: Date.now(),
+      });
+    }
+
+    let meta;
+    try {
+      meta = parseFormUrl(rawUrl);
+    } catch (err) {
+      return sendJson(res, 200, {
+        connected: true,
+        valid: null,
+        checkedAt: Date.now(),
+        message: err.message,
+        serverNow: Date.now(),
+      });
+    }
+
+    const auth = {
+      cookie: session.cookie,
+      csrf: session.csrf,
+      deviceId: ensureDeviceId(current.username),
+    };
+    const checkedAt = Date.now();
+    let probe;
+    try {
+      probe = await wpsFetch(meta, auth);
+    } catch (err) {
+      return sendJson(res, 200, {
+        connected: true,
+        valid: null,
+        checkedAt,
+        message: (err && err.message) || '无法连接 WPS，暂时无法确认会话状态',
+        serverNow: Date.now(),
+      });
+    }
+
+    const { res: wpsRes, json } = probe;
+    if (wpsRes.status === 401 || wpsRes.status === 403) {
+      return sendJson(res, 200, {
+        connected: true,
+        valid: false,
+        checkedAt,
+        message: `WPS 会话已失效（HTTP ${wpsRes.status}），请重新获取 Cookie。`,
+        serverNow: Date.now(),
+      });
+    }
+    if (!json || typeof json !== 'object') {
+      return sendJson(res, 200, {
+        connected: true,
+        valid: false,
+        checkedAt,
+        message: 'WPS 未返回表单数据，会话可能已失效，请重新获取 Cookie。',
+        serverNow: Date.now(),
+      });
+    }
+    if (Number(json.code) === 0) {
+      return sendJson(res, 200, {
+        connected: true,
+        valid: true,
+        checkedAt,
+        message: 'WPS 会话有效，已成功读取表单。',
+        serverNow: Date.now(),
+      });
+    }
+    const code = Number(json.code);
+    if (wpsRes.status === 404 || code === 10001 || code === 10002) {
+      return sendJson(res, 200, {
+        connected: true,
+        valid: false,
+        checkedAt,
+        message: `WPS 无法读取该表单（${Number.isFinite(code) ? code : `HTTP ${wpsRes.status}`}），会话可能已失效，或表单已被关闭/删除。请重新获取 Cookie 后重试。`,
+        serverNow: Date.now(),
+      });
+    }
+    return sendJson(res, 200, {
+      connected: true,
+      valid: null,
+      checkedAt,
+      message: `WPS 返回 ${json.code}：${cleanText(json.msg || json.message || json.result || '无法确认会话状态')}`,
+      serverNow: Date.now(),
+    });
+  }
+
   if (route === 'POST /api/form/inspect') {
     const current = requireUser();
     const body = await readJson(req);
     const meta = parseFormUrl(body.url);
     const result = await fetchForm(current.username, meta);
+    const session = wpsSessions.get(current.username);
+    if (session) {
+      session.lastFormUrl = meta.url;
+      data.wpsSessions[current.username] = { ...session };
+      scheduleSave();
+    }
     const saved = (data.profiles[current.username] && data.profiles[current.username][meta.key]) || null;
     return sendJson(res, 200, {
       form: result.view,

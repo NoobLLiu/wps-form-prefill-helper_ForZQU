@@ -12,6 +12,12 @@
     serverOffset: 0,
     pollTimer: null,
     countdownTimer: null,
+    sessionConnected: false,
+    sessionValid: null,
+    sessionCheckedAt: 0,
+    sessionMessage: '',
+    sessionChecking: false,
+    sessionAutoTimer: null,
     busy: false,
   };
 
@@ -165,8 +171,13 @@
     state.form = null;
     state.savedAnswers = {};
     state.task = null;
+    state.sessionConnected = false;
+    state.sessionValid = null;
+    state.sessionCheckedAt = 0;
+    state.sessionMessage = '';
     stopPolling();
     stopCountdown();
+    stopSessionAutoCheck();
     renderAuth();
   }
 
@@ -176,6 +187,7 @@
 
   function setSessionPill(connected, savedAt) {
     const pill = $('sessionPill');
+    state.sessionConnected = !!connected;
     if (connected) {
       pill.textContent = '已连接';
       pill.className = 'pill pill-ok';
@@ -184,6 +196,87 @@
       pill.textContent = '未连接';
       pill.className = 'pill pill-muted';
       $('sessionPreview').textContent = '';
+      state.sessionValid = null;
+      state.sessionCheckedAt = 0;
+      state.sessionMessage = '';
+    }
+    renderSessionCheck();
+  }
+
+  function renderSessionCheck() {
+    const pill = $('sessionCheckPill');
+    const text = $('sessionCheckText');
+    if (!state.sessionConnected) {
+      pill.hidden = true;
+      text.textContent = '';
+      return;
+    }
+    pill.hidden = false;
+    if (state.sessionChecking) {
+      pill.textContent = '检测中';
+      pill.className = 'pill pill-warn';
+      text.textContent = '正在向 WPS 验证会话是否有效…';
+      return;
+    }
+    if (state.sessionValid === true) {
+      pill.textContent = '会话有效';
+      pill.className = 'pill pill-ok';
+      text.textContent = `上次检测：${bjText(state.sessionCheckedAt) || '刚刚'}${state.sessionMessage ? `，${state.sessionMessage}` : ''}`;
+    } else if (state.sessionValid === false) {
+      pill.textContent = '会话失效';
+      pill.className = 'pill pill-bad';
+      text.textContent = state.sessionMessage || '会话已失效，请重新获取 Cookie。';
+    } else {
+      pill.textContent = '未检测';
+      pill.className = 'pill pill-muted';
+      text.textContent = state.sessionMessage || '可点击“测试有效性”检查会话；检测需要先解析过一次表单。';
+    }
+  }
+
+  function stopSessionAutoCheck() {
+    if (state.sessionAutoTimer) {
+      clearInterval(state.sessionAutoTimer);
+      state.sessionAutoTimer = null;
+    }
+  }
+
+  function startSessionAutoCheck() {
+    stopSessionAutoCheck();
+    state.sessionAutoTimer = setInterval(() => {
+      if (document.hidden || !state.user || !state.sessionConnected) return;
+      if (Date.now() - state.sessionCheckedAt < 90000) return;
+      checkSession(false, true);
+    }, 120000);
+  }
+
+  async function checkSession(manual = false, silent = false) {
+    if (!state.user) return;
+    if (!state.sessionConnected) {
+      if (manual) toast('请先保存 WPS 会话', 'error');
+      return;
+    }
+    if (state.sessionChecking) return;
+    state.sessionChecking = true;
+    renderSessionCheck();
+    const url = manual ? $('formUrl').value.trim() : '';
+    try {
+      const data = await api('/api/wps/session/check', { method: 'POST', body: url ? { url } : {} });
+      state.sessionConnected = !!data.connected;
+      state.sessionValid = data.valid === true ? true : data.valid === false ? false : null;
+      state.sessionMessage = data.message || '';
+      state.sessionCheckedAt = Number(data.checkedAt) || 0;
+      if (!silent) {
+        if (state.sessionValid === true) toast('WPS 会话有效', 'ok');
+        else if (state.sessionValid === false) toast(state.sessionMessage || 'WPS 会话已失效', 'error');
+        else toast(state.sessionMessage || '暂时无法确认会话状态');
+      }
+    } catch (err) {
+      state.sessionValid = null;
+      state.sessionMessage = err.message;
+      if (!silent) toast(err.message, 'error');
+    } finally {
+      state.sessionChecking = false;
+      renderSessionCheck();
     }
   }
 
@@ -191,6 +284,9 @@
     try {
       const data = await api('/api/wps/session');
       setSessionPill(data.connected, data.savedAt);
+      startSessionAutoCheck();
+      // 每次打开都自动检测一次（服务端会使用上次解析过的表单链接）。
+      if (data.connected) checkSession(false, true);
     } catch (err) {
       if (state.user) toast(err.message, 'error');
     }
@@ -207,6 +303,7 @@
     try {
       const data = await api('/api/wps/session', { method: 'POST', body: { cookie } });
       setSessionPill(true, data.savedAt);
+      startSessionAutoCheck();
       $('cookieInput').value = '';
       if (data.warning) {
         $('sessionPreview').textContent = data.warning;
@@ -214,6 +311,7 @@
       } else {
         toast('会话已保存', 'ok');
       }
+      checkSession(false, true);
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -225,6 +323,7 @@
     try {
       await api('/api/wps/session', { method: 'DELETE' });
       setSessionPill(false);
+      stopSessionAutoCheck();
       toast('会话已清除', 'ok');
     } catch (err) {
       toast(err.message, 'error');
@@ -414,6 +513,11 @@
         document.querySelector('input[name="mode"][value="custom"]').checked = true;
       }
       syncMode();
+      state.sessionConnected = true;
+      state.sessionValid = true;
+      state.sessionCheckedAt = Date.now();
+      state.sessionMessage = '刚刚成功读取表单，会话有效。';
+      renderSessionCheck();
       toast('表单解析成功', 'ok');
     } catch (err) {
       state.form = null;
@@ -681,6 +785,7 @@
     $('logoutBtn').addEventListener('click', logout);
 
     $('saveSessionBtn').addEventListener('click', saveSession);
+    $('checkSessionBtn').addEventListener('click', () => checkSession(true, false));
     $('clearSessionBtn').addEventListener('click', clearSession);
     $('inspectBtn').addEventListener('click', inspectForm);
     $('saveProfileBtn').addEventListener('click', saveProfile);
@@ -694,6 +799,13 @@
 
     $('formUrl').addEventListener('keydown', (event) => {
       if (event.key === 'Enter') inspectForm();
+    });
+
+    // 页面重新回到前台时，若距上次检测较久则再测一次。
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || !state.user || !state.sessionConnected) return;
+      if (Date.now() - state.sessionCheckedAt < 90000) return;
+      checkSession(false, true);
     });
   }
 

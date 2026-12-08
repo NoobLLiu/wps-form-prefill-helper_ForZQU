@@ -62,6 +62,7 @@
             <p class="step-desc">后端用你粘贴的登录会话访问 WPS。会话与定时任务保存在服务器临时目录，进程重启后仍可恢复；重新部署会清空，需要重新粘贴。</p>
           </div>
           <span class="pill pill-muted" id="sessionPill">未连接</span>
+          <span class="pill pill-muted" id="sessionCheckPill" hidden>未检测</span>
         </div>
         <div class="session-body">
           <label class="field">
@@ -69,8 +70,10 @@
             <textarea id="cookieInput" rows="4" spellcheck="false" placeholder="粘贴 Cookie 值、Cookie 表格，或“Copy as cURL”整段命令，会自动提取"></textarea>
           </label>
           <p class="hint" id="sessionPreview"></p>
+          <p class="hint" id="sessionCheckText"></p>
           <div class="row">
             <button class="btn btn-primary" id="saveSessionBtn" type="button">保存会话</button>
+            <button class="btn btn-ghost" id="checkSessionBtn" type="button">测试有效性</button>
             <button class="btn btn-ghost" id="clearSessionBtn" type="button">清除会话</button>
           </div>
           <details class="details" open>
