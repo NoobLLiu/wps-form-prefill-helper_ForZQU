@@ -30,6 +30,48 @@ const MAX_EVENTS = 200;
 const LOGIN_WINDOW = 10 * 60 * 1000;
 const LOGIN_MAX_FAILS = 10;
 
+// 固定账号（已移除注册功能）。盐值与哈希预先计算，密码不落明文。
+const FIXED_ACCOUNTS = [
+  {
+    username: 'xtq',
+    salt: 'e2b0070574a3508019716a9104eee65d',
+    hash: 'f11323951968366f0b7c6b3c4297d671f8895c52a67f438b84ee470c9c1d848faa8582f5a55f0e42727506224bef0c605ec47c1ac793a4ce86e9127d6a9c1b14',
+  },
+  {
+    username: 'ljx',
+    salt: '8c200d01a5326a4cd4080f8eca7d01e4',
+    hash: 'f80fce47c01ad09278d15ee6c43665950b8fd5831ac19928212ba5f526a929bf9c8b89202a1dcda4504fd31c750a09adf3fa81427ba205fdd269598a3abefc95',
+  },
+  {
+    username: 'flb',
+    salt: 'dea5a85de1c7919c41038a3cd2822869',
+    hash: 'e6ba4a0a577a0e97205101a7d97b81e52b9801d3821552149b2687972683cefbb730c7a45c5563b575737e9c3e1b6cc2fcecb3e9ec9916b26d5f00200c3011f1',
+  },
+  {
+    username: 'pkz',
+    salt: '7c7418cb4b9f75dcbe603f1940d07d08',
+    hash: '29d8b4011806769104174f4b9eef6d2ca5df42ae22c9c96718b0bf3a3af07517a251928ac79c2dc871579aac8f5fa7381564ad73cd41493a774071798f7804c7',
+  },
+  {
+    username: 'chen.',
+    salt: '6031d00c276f69eb9dadbbe6522cfb61',
+    hash: 'a36cffb5537f5ae82d0720bbc7eb413ee3733dc30a0e73d7b82fad398d3e40753904f2c5199d303b2256f7e0dac85be460fe76004763e4f5f79b5ca9737d19b1',
+  },
+  {
+    username: 'Jaison',
+    salt: '2355e1fb33342bad1ed4b99cb4392caa',
+    hash: 'a582ec8fcdda6115a43b2806dc14454388f8a9026b3db38535460abd37ebffb9341103ee54a3a244ad77c2a77e431ab91d4eaca7fae4175f3b37b5a7d9f3c521',
+  },
+  {
+    username: 'kwz',
+    salt: '2e999bcc796f0da60e37eeddcf6d7798',
+    hash: 'a283af3c085d90111924f206edb01f5ff5627ace3464c9b3322ce71f2892c694a991bb0bdc3eb89d1372ae0cc08bdd469c7eb8f143ef02d878c5c630fbf8677a',
+  },
+];
+
+// 登录时大小写不敏感，但返回规范用户名。
+const FIXED_BY_LOWER = new Map(FIXED_ACCOUNTS.map((account) => [account.username.toLowerCase(), account]));
+
 // ---------------------------------------------------------------------------
 // 通用工具
 // ---------------------------------------------------------------------------
@@ -84,13 +126,15 @@ function safeEqualHex(a, b) {
 // 数据存储（只保存账号 / 会话 / 预填；WPS Cookie 仅存内存）
 // ---------------------------------------------------------------------------
 
-let data = { users: Object.create(null), sessions: Object.create(null), profiles: Object.create(null) };
+let data = emptyStore();
 
 function emptyStore() {
   return {
     users: Object.create(null),
     sessions: Object.create(null),
     profiles: Object.create(null),
+    wpsSessions: Object.create(null),
+    tasks: Object.create(null),
   };
 }
 
@@ -111,11 +155,16 @@ function loadData() {
         next.profiles[name] = store;
       }
     }
+    if (raw && typeof raw.wpsSessions === 'object') {
+      for (const [name, session] of Object.entries(raw.wpsSessions || {})) next.wpsSessions[name] = session;
+    }
+    if (raw && typeof raw.tasks === 'object') {
+      for (const [name, task] of Object.entries(raw.tasks || {})) next.tasks[name] = task;
+    }
     data = next;
   } catch (_) {
     data = emptyStore();
   }
-  pruneSessions();
 }
 
 let saveTimer = null;
@@ -131,13 +180,25 @@ function scheduleSave() {
   if (saveTimer.unref) saveTimer.unref();
 }
 
-async function flushSave(force = false) {
+// 串行写盘，避免多个请求同时 rename 同一个临时文件。
+let saveChain = Promise.resolve();
+
+function flushSave(force = false) {
+  saveChain = saveChain
+    .then(() => doFlush(force))
+    .catch((err) => console.error('[save] 写入数据失败：', err && err.message ? err.message : err));
+  return saveChain;
+}
+
+async function doFlush(force) {
   if (!saveDirty && !force) return;
   saveDirty = false;
   const payload = JSON.stringify({
     users: data.users,
     sessions: data.sessions,
     profiles: data.profiles,
+    wpsSessions: data.wpsSessions,
+    tasks: data.tasks,
   });
   try {
     await fsp.mkdir(DATA_DIR, { recursive: true });
@@ -146,7 +207,7 @@ async function flushSave(force = false) {
     await fsp.rename(tmp, DATA_FILE);
   } catch (err) {
     saveDirty = true;
-    console.error('[save] 写入数据失败：', err && err.message ? err.message : err);
+    throw err;
   }
 }
 
@@ -163,18 +224,38 @@ function pruneSessions() {
 // 账号与会话
 // ---------------------------------------------------------------------------
 
-function validateUsername(name) {
-  if (typeof name !== 'string') return '用户名格式不正确';
-  if (name.length < 3 || name.length > 32) return '用户名需为 3–32 个字符';
-  if (!/^[A-Za-z0-9_\-\u4e00-\u9fa5]+$/.test(name)) return '用户名只能包含中英文、数字、下划线和短横线';
-  if (name === '__proto__' || name === 'constructor' || name === 'prototype') return '该用户名不可用';
-  return '';
-}
+// 只保留固定账号：重置用户表、清理非固定账号的会话/预填/会话/任务。
+function seedFixedAccounts() {
+  const users = Object.create(null);
+  for (const account of FIXED_ACCOUNTS) {
+    const existing = data.users[account.username];
+    users[account.username] = {
+      salt: account.salt,
+      hash: account.hash,
+      createdAt: (existing && existing.createdAt) || Date.now(),
+      deviceId: (existing && existing.deviceId) || crypto.randomBytes(18).toString('base64url'),
+    };
+  }
+  data.users = users;
 
-function validatePassword(password) {
-  if (typeof password !== 'string') return '密码格式不正确';
-  if (password.length < 8 || password.length > 128) return '密码需为 8–128 位';
-  return '';
+  const isFixed = (name) => {
+    const account = FIXED_BY_LOWER.get(String(name || '').toLowerCase());
+    return !!account && account.username === name;
+  };
+  for (const id of Object.keys(data.sessions)) {
+    const session = data.sessions[id];
+    if (!session || !isFixed(session.username)) delete data.sessions[id];
+  }
+  for (const name of Object.keys(data.profiles)) {
+    if (!isFixed(name)) delete data.profiles[name];
+  }
+  for (const name of Object.keys(data.wpsSessions)) {
+    if (!isFixed(name)) delete data.wpsSessions[name];
+  }
+  for (const name of Object.keys(data.tasks)) {
+    if (!isFixed(name)) delete data.tasks[name];
+  }
+  scheduleSave();
 }
 
 function createSession(username) {
@@ -707,6 +788,19 @@ const tasks = new Map();
 function logTask(task, text, level = 'info') {
   task.events.push({ at: Date.now(), level, text: String(text) });
   if (task.events.length > MAX_EVENTS) task.events.splice(0, task.events.length - MAX_EVENTS);
+  persistTask(task);
+}
+
+// 定时器不能序列化，其余字段（含 WPS 会话快照）全部落盘，供进程重启后恢复。
+function serializeTaskForDisk(task) {
+  const { timer, ...rest } = task;
+  return rest;
+}
+
+function persistTask(task) {
+  if (!task || !task.username) return;
+  data.tasks[task.username] = serializeTaskForDisk(task);
+  scheduleSave();
 }
 
 function publicTask(task) {
@@ -768,6 +862,8 @@ async function executeTask(task) {
   task.sentAt = Date.now();
   task.message = '已发出提交请求，等待 WPS 返回结果…';
   logTask(task, '已到目标时间，开始发送一次提交请求（不会重试）。');
+  // 先把 sending 状态写盘，再发请求；进程中断后可据此判断“可能已发出”。
+  await flushSave(true);
 
   const payload = {
     answerJson: {
@@ -821,6 +917,64 @@ function cancelTask(username) {
   task.resultAt = Date.now();
   logTask(task, '定时已取消。');
   return task;
+}
+
+// 启动时恢复磁盘上的 WPS 会话与定时任务。
+function restoreRuntimeState() {
+  const now = Date.now();
+
+  for (const [username, record] of Object.entries(data.wpsSessions)) {
+    if (!record || typeof record !== 'object' || typeof record.cookie !== 'string' || !record.cookie) {
+      delete data.wpsSessions[username];
+      continue;
+    }
+    wpsSessions.set(username, {
+      cookie: record.cookie,
+      csrf: String(record.csrf || ''),
+      savedAt: Number(record.savedAt || 0) || now,
+      preview: String(record.preview || ''),
+      warning: String(record.warning || ''),
+    });
+  }
+
+  for (const [username, saved] of Object.entries(data.tasks)) {
+    if (!saved || typeof saved !== 'object') {
+      delete data.tasks[username];
+      continue;
+    }
+    const task = {
+      ...saved,
+      username,
+      timer: null,
+      timing: saved.timing && typeof saved.timing === 'object' ? saved.timing : { skew: 0 },
+      events: Array.isArray(saved.events) ? saved.events.slice(-MAX_EVENTS) : [],
+    };
+    tasks.set(username, task);
+
+    if (task.state === 'sending') {
+      task.state = 'unknown';
+      task.message = '服务器重启时提交请求尚未确认，请先核对 WPS 记录，不会自动重发。';
+      task.resultAt = now;
+      logTask(task, task.message, 'error');
+    } else if (task.state === 'armed') {
+      if (!task.auth || !task.meta || !task.answers) {
+        task.state = 'unknown';
+        task.message = '服务器重启后任务数据不完整，请核对 WPS 记录后重新设置。';
+        task.resultAt = now;
+        logTask(task, task.message, 'error');
+      } else if (now > task.target + 90000) {
+        task.state = 'cancelled';
+        task.message = '服务器重启期间已错过计划时间，任务已停止，请重新设置。';
+        task.resultAt = now;
+        logTask(task, task.message, 'error');
+      } else {
+        task.message = '服务器已重启，定时任务已恢复，等待提交。';
+        logTask(task, '服务器重启，定时任务已恢复。');
+        scheduleTask(task);
+      }
+    }
+    data.tasks[username] = serializeTaskForDisk(task);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -940,38 +1094,19 @@ async function handleApi(req, res, pathname) {
     });
   }
 
-  if (route === 'POST /api/register') {
-    const body = await readJson(req);
-    const name = String(body.username == null ? '' : body.username).trim();
-    const password = body.password;
-    const nameError = validateUsername(name);
-    if (nameError) throw new HttpError(400, nameError);
-    const passwordError = validatePassword(password);
-    if (passwordError) throw new HttpError(400, passwordError);
-    if (data.users[name]) throw new HttpError(409, '该用户名已被注册');
-    const salt = crypto.randomBytes(16).toString('hex');
-    data.users[name] = {
-      salt,
-      hash: await scryptAsync(password, salt),
-      createdAt: Date.now(),
-      deviceId: crypto.randomBytes(18).toString('base64url'),
-    };
-    const sid = createSession(name);
-    setSessionCookie(res, req, sid);
-    return sendJson(res, 200, {
-      user: { username: name, createdAt: data.users[name].createdAt },
-      serverNow: Date.now(),
-    });
-  }
-
   if (route === 'POST /api/login') {
     const body = await readJson(req);
     const name = String(body.username == null ? '' : body.username).trim();
     const password = body.password;
     if (!name || typeof password !== 'string') throw new HttpError(400, '请填写用户名和密码');
-    const key = loginKey(req, name);
+    const fixed = FIXED_BY_LOWER.get(name.toLowerCase());
+    if (!fixed) {
+      recordLoginFailure(loginKey(req, name));
+      throw new HttpError(401, '用户名或密码不正确');
+    }
+    const key = loginKey(req, fixed.username);
     assertLoginAllowed(key);
-    const record = data.users[name];
+    const record = data.users[fixed.username];
     let matched = false;
     if (record) {
       const computed = await scryptAsync(password, record.salt);
@@ -982,10 +1117,11 @@ async function handleApi(req, res, pathname) {
       throw new HttpError(401, '用户名或密码不正确');
     }
     loginFails.delete(key);
-    const sid = createSession(name);
+    const sid = createSession(fixed.username);
     setSessionCookie(res, req, sid);
+    await flushSave(true);
     return sendJson(res, 200, {
-      user: { username: name, createdAt: record.createdAt || 0 },
+      user: { username: fixed.username, createdAt: record.createdAt || 0 },
       serverNow: Date.now(),
     });
   }
@@ -994,7 +1130,7 @@ async function handleApi(req, res, pathname) {
     const sid = readCookieValue(req.headers.cookie, 'sid');
     if (sid) {
       delete data.sessions[sha256(sid)];
-      scheduleSave();
+      await flushSave(true);
     }
     clearSessionCookie(res);
     return sendJson(res, 200, { ok: true, serverNow: Date.now() });
@@ -1024,7 +1160,10 @@ async function handleApi(req, res, pathname) {
       : '未找到 wps_sid，可能不是有效登录会话。请确认复制的是 f-api.wps.cn（kdocs 为 f-api.kdocs.cn）的 Cookie。';
     const preview = buildCookiePreview(parsed.names);
     const savedAt = Date.now();
-    wpsSessions.set(current.username, { cookie, csrf, savedAt, preview, warning });
+    const record = { cookie, csrf, savedAt, preview, warning };
+    wpsSessions.set(current.username, record);
+    data.wpsSessions[current.username] = { ...record };
+    await flushSave(true);
     return sendJson(res, 200, {
       connected: true,
       preview,
@@ -1037,6 +1176,8 @@ async function handleApi(req, res, pathname) {
   if (route === 'DELETE /api/wps/session') {
     const current = requireUser();
     wpsSessions.delete(current.username);
+    delete data.wpsSessions[current.username];
+    await flushSave(true);
     return sendJson(res, 200, { connected: false, serverNow: Date.now() });
   }
 
@@ -1064,7 +1205,7 @@ async function handleApi(req, res, pathname) {
     if (!data.profiles[current.username]) data.profiles[current.username] = Object.create(null);
     const answers = sanitizeAnswers(body.answers);
     data.profiles[current.username][formKey] = { answers, updatedAt: Date.now() };
-    scheduleSave();
+    await flushSave(true);
     return sendJson(res, 200, { ok: true, savedAt: Date.now(), serverNow: Date.now() });
   }
 
@@ -1143,6 +1284,7 @@ async function handleApi(req, res, pathname) {
     logTask(task, `任务已创建：目标时间 ${task.targetText}（北京时间）。${targetNote}`);
     if (task.timing.skew) logTask(task, `时钟校准：WPS 服务器与本地相差 ${task.timing.skew} ms。`);
     tasks.set(current.username, task);
+    await flushSave(true);
     scheduleTask(task);
 
     return sendJson(res, 200, { task: publicTask(task), serverNow: Date.now() });
@@ -1151,6 +1293,7 @@ async function handleApi(req, res, pathname) {
   if (route === 'POST /api/task/cancel') {
     const current = requireUser();
     const task = cancelTask(current.username);
+    await flushSave(true);
     return sendJson(res, 200, { task: publicTask(task), serverNow: Date.now() });
   }
 
@@ -1161,6 +1304,8 @@ async function handleApi(req, res, pathname) {
       throw new HttpError(409, '请先取消定时或等待提交结果');
     }
     tasks.delete(current.username);
+    delete data.tasks[current.username];
+    await flushSave(true);
     return sendJson(res, 200, { ok: true, serverNow: Date.now() });
   }
 
@@ -1255,6 +1400,10 @@ const server = http.createServer((req, res) => {
 });
 
 loadData();
+seedFixedAccounts();
+pruneSessions();
+restoreRuntimeState();
+flushSave(true).catch((err) => console.error('[save] 启动时保存失败：', err && err.message ? err.message : err));
 
 server.listen(PORT, HOST, () => {
   console.log(`WPS form assistant listening on ${HOST}:${PORT}`);

@@ -6,7 +6,6 @@
 
   const state = {
     user: null,
-    authMode: 'login',
     form: null,
     savedAnswers: {},
     task: null,
@@ -119,12 +118,8 @@
     $('appView').hidden = true;
     $('accountBox').hidden = true;
     $('authError').hidden = true;
-    $('authSubmit').textContent = state.authMode === 'login' ? '登录' : '注册并登录';
-    $('tabLogin').classList.toggle('is-active', state.authMode === 'login');
-    $('tabRegister').classList.toggle('is-active', state.authMode === 'register');
-    $('tabLogin').setAttribute('aria-selected', String(state.authMode === 'login'));
-    $('tabRegister').setAttribute('aria-selected', String(state.authMode === 'register'));
-    $('authPass').autocomplete = state.authMode === 'login' ? 'current-password' : 'new-password';
+    $('authSubmit').textContent = '登录';
+    $('authPass').autocomplete = 'current-password';
   }
 
   function renderApp() {
@@ -148,12 +143,11 @@
     }
     setBusy(btn, true);
     try {
-      const path = state.authMode === 'login' ? '/api/login' : '/api/register';
-      const data = await api(path, { method: 'POST', body: { username, password } });
+      const data = await api('/api/login', { method: 'POST', body: { username, password } });
       state.user = data.user;
       $('authPass').value = '';
       renderApp();
-      toast(state.authMode === 'login' ? '登录成功' : '注册成功', 'ok');
+      toast('登录成功', 'ok');
     } catch (err) {
       setError($('authError'), err.message);
     } finally {
@@ -185,7 +179,7 @@
     if (connected) {
       pill.textContent = '已连接';
       pill.className = 'pill pill-ok';
-      $('sessionPreview').textContent = `已保存会话${savedAt ? `（${bjText(savedAt)}）` : ''}，仅本次服务运行有效。`;
+      $('sessionPreview').textContent = `已保存会话${savedAt ? `（${bjText(savedAt)}）` : ''}，重启服务后仍有效。`;
     } else {
       pill.textContent = '未连接';
       pill.className = 'pill pill-muted';
@@ -240,6 +234,30 @@
   // ---------------------------------------------------------------------
   // 表单解析
   // ---------------------------------------------------------------------
+
+  function answerStorageKey(formKey) {
+    const user = state.user ? state.user.username : 'anon';
+    return `wps-assistant:v1:${user}:${formKey}`;
+  }
+
+  function readLocalAnswers(formKey) {
+    try {
+      const raw = localStorage.getItem(answerStorageKey(formKey));
+      if (!raw) return {};
+      const value = JSON.parse(raw);
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function writeLocalAnswers(formKey, answers) {
+    try {
+      localStorage.setItem(answerStorageKey(formKey), JSON.stringify(answers));
+    } catch (_) {
+      /* 隐私模式或容量不足时忽略，服务端仍会保存。 */
+    }
+  }
 
   function questionTypeName(type) {
     return {
@@ -367,7 +385,7 @@
     try {
       const data = await api('/api/form/inspect', { method: 'POST', body: { url } });
       state.form = data.form;
-      state.savedAnswers = data.savedAnswers || {};
+      state.savedAnswers = { ...(data.savedAnswers || {}), ...readLocalAnswers(data.form.key) };
       $('formUrl').value = data.form.url;
 
       $('formMeta').hidden = false;
@@ -417,10 +435,12 @@
     }
     const btn = $('saveProfileBtn');
     setBusy(btn, true, '保存中…');
+    const answers = collectAnswers();
+    writeLocalAnswers(state.form.key, answers);
     try {
       await api('/api/profile', {
         method: 'POST',
-        body: { formKey: state.form.key, answers: collectAnswers() },
+        body: { formKey: state.form.key, answers },
       });
       $('profileSaved').textContent = `预填内容已保存（${bjText(Date.now())}）。`;
       toast('预填内容已保存', 'ok');
@@ -657,14 +677,6 @@
   // ---------------------------------------------------------------------
 
   function bind() {
-    $('tabLogin').addEventListener('click', () => {
-      state.authMode = 'login';
-      renderAuth();
-    });
-    $('tabRegister').addEventListener('click', () => {
-      state.authMode = 'register';
-      renderAuth();
-    });
     $('authForm').addEventListener('submit', submitAuth);
     $('logoutBtn').addEventListener('click', logout);
 

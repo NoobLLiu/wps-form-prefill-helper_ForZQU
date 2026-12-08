@@ -34,11 +34,7 @@
     <section class="card auth-card" id="authView" hidden>
       <div class="auth-head">
         <h1>欢迎使用</h1>
-        <p>先注册一个本站账号，再连接你的 WPS 会话。</p>
-      </div>
-      <div class="tabs" role="tablist">
-        <button class="tab is-active" id="tabLogin" type="button" role="tab" aria-selected="true">登录</button>
-        <button class="tab" id="tabRegister" type="button" role="tab" aria-selected="false">注册</button>
+        <p>请使用管理员分配的账号登录。</p>
       </div>
       <form class="form" id="authForm" autocomplete="on">
         <label class="field">
@@ -63,7 +59,7 @@
           <span class="step-no">1</span>
           <div>
             <h2>连接你的 WPS 账号</h2>
-            <p class="step-desc">后端用你粘贴的登录会话访问 WPS。会话只保存在服务器内存，不写入磁盘，重启服务后需重新粘贴。</p>
+            <p class="step-desc">后端用你粘贴的登录会话访问 WPS。会话与定时任务保存在服务器临时目录，进程重启后仍可恢复；重新部署会清空，需要重新粘贴。</p>
           </div>
           <span class="pill pill-muted" id="sessionPill">未连接</span>
         </div>
@@ -198,7 +194,7 @@
 
   <footer class="footer">
     <p>本项目与 WPS / 金山办公无关联，仅用于提交你本人有权填写的表单。请勿用于代抢、绕过名额或任何违规用途。</p>
-    <p>会话仅存于服务器内存；账号数据存于临时目录，服务重启或重新部署后可能丢失，请勿保存长期密码。</p>
+    <p>登录会话、预填内容与定时任务保存在服务器临时目录，进程重启后可恢复；重新部署或实例重建会清空。会话以明文保存，请勿在公共环境使用。</p>
   </footer>
 
   <div class="toast" id="toast" hidden></div>
