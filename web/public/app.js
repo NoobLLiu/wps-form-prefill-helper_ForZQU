@@ -374,6 +374,8 @@
   async function pollQr(sid) {
     // 同时开启 scan / confirm 两个通道轮询，避免漏掉「已扫码」事件后卡在等待。
     let done = false;
+    const startedAt = Date.now();
+    let hinted = false;
     const finish = (fn) => {
       if (done) return;
       done = true;
@@ -392,6 +394,12 @@
         }
         if (!qrActive || done) return;
         if (data.state === 'pending') {
+          if (!hinted && Date.now() - startedAt > 45000) {
+            hinted = true;
+            setQrStatus(
+              '若一直无反应：请确认是用 WPS App 的「扫一扫」扫码（微信或系统相机无效），或改用下方粘贴 Cookie 登录。',
+            );
+          }
           await new Promise((r) => setTimeout(r, 250));
         } else if (data.state === 'scan') {
           setQrStatus(

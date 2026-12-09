@@ -749,6 +749,7 @@ async function pollQrLogin(sid, stateParamIn) {
   const stateParam = stateParamIn === 'confirm' ? 'confirm' : 'scan';
   let res;
   let text;
+  const started = now();
   try {
     const r = await qrFetch(
       `${QR_API}/api/v3/login_qrcode/login?loginid=${encodeURIComponent(s.l)}&state=${stateParam}&_jsonp=cb`,
@@ -757,7 +758,11 @@ async function pollQrLogin(sid, stateParamIn) {
     res = r.res;
     text = r.text;
   } catch (e) {
-    if (e.name === 'AbortError') return { state: 'pending', message: '等待扫码…' };
+    if (e.name === 'AbortError') {
+      log('qr poll timeout loginid=', s.l, 'reqState=', stateParam, 'ms=', now() - started);
+      return { state: 'pending', message: '等待扫码…' };
+    }
+    log('qr poll error loginid=', s.l, 'reqState=', stateParam, 'err=', e.message);
     return { state: 'error', message: `查询失败：${e.message}` };
   }
   const obj = dejsonp(text);
