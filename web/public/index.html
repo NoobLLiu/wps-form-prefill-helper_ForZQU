@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="WPS 表单抢提交助手：保存预填内容，由服务端在你的表单开放时间精准提交一次。">
+  <title>WPS 表单抢提交助手</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="13" r="8"></circle>
+          <path d="M12 9v4l2.5 1.5"></path>
+          <path d="M9 2h6"></path>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <strong>WPS 表单抢提交助手</strong>
+        <span>服务端定时 · 按北京时间精准提交一次</span>
+      </div>
+    </div>
+    <div class="account" id="accountBox" hidden>
+      <span class="account-name" id="accountName"></span>
+      <button class="btn btn-ghost btn-sm" id="logoutBtn" type="button">退出</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <!-- 登录 / 注册 -->
+    <section class="card auth-card" id="authView" hidden>
+      <div class="auth-head">
+        <h1>欢迎使用</h1>
+        <p>请使用管理员分配的账号登录。</p>
+      </div>
+      <form class="form" id="authForm" autocomplete="on">
+        <label class="field">
+          <span>用户名</span>
+          <input id="authUser" name="username" type="text" autocomplete="username" placeholder="3–32 个字符" required>
+        </label>
+        <label class="field">
+          <span>密码</span>
+          <input id="authPass" name="password" type="password" autocomplete="current-password" placeholder="至少 8 位" required>
+        </label>
+        <p class="hint error-text" id="authError" hidden></p>
+        <button class="btn btn-primary btn-block" id="authSubmit" type="submit">登录</button>
+      </form>
+      <p class="legal">本站仅用于提交你本人有权填写的表单，请遵守 WPS 服务条款。</p>
+    </section>
+
+    <!-- 主体 -->
+    <div class="app" id="appView" hidden>
+      <!-- 步骤 1 -->
+      <section class="card step" id="sessionCard">
+        <div class="step-head">
+          <span class="step-no">1</span>
+          <div>
+            <h2>连接你的 WPS 账号</h2>
+            <p class="step-desc">后端用你粘贴的登录会话访问 WPS。会话与定时任务保存在服务器临时目录，进程重启后仍可恢复；重新部署会清空，需要重新粘贴。</p>
+          </div>
+          <span class="pill pill-muted" id="sessionPill">未连接</span>
+          <span class="pill pill-muted" id="sessionCheckPill" hidden>未检测</span>
+        </div>
+        <div class="session-body">
+          <label class="field">
+            <span>WPS 登录会话（Cookie 或整段 cURL）</span>
+            <textarea id="cookieInput" rows="4" spellcheck="false" placeholder="粘贴 Cookie 值、Cookie 表格，或“Copy as cURL”整段命令，会自动提取"></textarea>
+          </label>
+          <p class="hint" id="sessionPreview"></p>
+          <p class="hint" id="sessionCheckText"></p>
+          <div class="row">
+            <button class="btn btn-secondary" id="qrLoginBtn" type="button">扫码登录 WPS</button>
+            <button class="btn btn-primary" id="saveSessionBtn" type="button">保存会话</button>
+            <button class="btn btn-ghost" id="checkSessionBtn" type="button">测试有效性</button>
+            <button class="btn btn-ghost" id="clearSessionBtn" type="button">清除会话</button>
+          </div>
+          <details class="details" open>
+            <summary>怎么最快拿到 Cookie（两种方法）</summary>
+            <p class="details-title">方法一：复制为 cURL（推荐）</p>
+            <ol>
+              <li>在 Chrome / Edge 打开你的 WPS 表单填写页，确认已经登录。</li>
+              <li>按 F12 打开开发者工具，切到「网络 / Network」，按 F5 刷新页面。</li>
+              <li>在请求列表上方的筛选框输入 <code>campaign</code>，列表里只留下读取表单的请求。</li>
+              <li>若看不到「域名 / Domain」列，在请求表头处右键，勾选「域名 / Domain」。</li>
+              <li>只找域名是 <code>f-api.wps.cn</code> 的那一条（金山文档表单是 <code>f-api.kdocs.cn</code>）。域名是 <code>f.wps.cn</code> 的请求不带登录 Cookie，复制它无效。</li>
+              <li>在该请求上右键 →「复制 / Copy」→「以 cURL 格式复制 / Copy as cURL (bash)」。</li>
+              <li>回到本页，把整段内容原样粘贴到上方输入框，点“保存会话”。</li>
+            </ol>
+            <p class="hint">如果列表里有多条 campaign，选最新一条、状态码 200 的。</p>
+            <p class="details-title">方法二：从 Cookie 表格复制</p>
+            <ol>
+              <li>开发者工具切到「应用 / Application」→ 左侧「Cookies」→ 点 <code>https://f.wps.cn</code>（或 <code>https://f-api.wps.cn</code>），列表里应能看到 <code>wps_sid</code>。</li>
+              <li>点表格任意一行，按 <code>Ctrl/Cmd + A</code> 全选所有 Cookie 行，再按 <code>Ctrl/Cmd + C</code> 复制。</li>
+              <li>粘贴到上方输入框保存即可，表格格式会被自动解析。</li>
+            </ol>
+            <p class="hint">不要使用 <code>document.cookie</code>：WPS 的关键登录 Cookie 带 HttpOnly，浏览器脚本读不到，复制出来会缺项。</p>
+            <p class="hint">提示：后端 IP 与你本地不同，WPS 可能触发风控；若读取表单报 401/403，请在原页重新登录后重新获取。</p>
+          </details>
+        </div>
+      </section>
+
+      <!-- 步骤 2 -->
+      <section class="card step" id="formCard">
+        <div class="step-head">
+          <span class="step-no">2</span>
+          <div>
+            <h2>解析表单并预填</h2>
+            <p class="step-desc">粘贴 WPS 表单填写页链接（包含 <code>/ksform/w/write/</code>），读取题目和选项。</p>
+          </div>
+        </div>
+        <div class="row row-stretch">
+          <input class="grow" id="formUrl" type="url" placeholder="https://f.wps.cn/ksform/w/write/xxxxxxxx/">
+          <button class="btn btn-primary" id="inspectBtn" type="button">解析表单</button>
+        </div>
+        <p class="hint error-text" id="formError" hidden></p>
+
+        <div class="form-meta" id="formMeta" hidden>
+          <div class="meta-item">
+            <span class="meta-label">表单</span>
+            <strong id="metaTitle"></strong>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">开放时间</span>
+            <strong id="metaStart"></strong>
+          </div>
+        </div>
+        <ul class="warnings" id="formWarnings" hidden></ul>
+
+        <div class="questions" id="questions" hidden></div>
+
+        <div class="row" id="saveProfileRow" hidden>
+          <button class="btn btn-secondary" id="saveProfileBtn" type="button">保存预填内容</button>
+          <span class="hint" id="profileSaved"></span>
+        </div>
+      </section>
+
+      <!-- 步骤 3 -->
+      <section class="card step" id="taskCard">
+        <div class="step-head">
+          <span class="step-no">3</span>
+          <div>
+            <h2>设置提交时间</h2>
+            <p class="step-desc">按北京时间解释。选择“跟随开放时间”会在表单开放瞬间提交一次；自定义时间不能早于开放时间。</p>
+          </div>
+        </div>
+        <div class="mode-switch" role="radiogroup" aria-label="提交时间模式">
+          <label class="mode">
+            <input type="radio" name="mode" value="open" checked>
+            <span>跟随开放时间</span>
+          </label>
+          <label class="mode">
+            <input type="radio" name="mode" value="custom">
+            <span>自定义时间</span>
+          </label>
+        </div>
+        <label class="field" id="customTimeField" hidden>
+          <span>提交时间（北京时间）</span>
+          <input id="customTime" type="datetime-local" step="1">
+        </label>
+        <p class="hint error-text" id="taskError" hidden></p>
+        <div class="row">
+          <button class="btn btn-primary" id="startBtn" type="button">开始定时提交</button>
+          <button class="btn btn-ghost" id="cancelBtn" type="button" hidden>取消定时</button>
+        </div>
+        <div class="countdown" id="countdownBox" hidden>
+          <span class="countdown-label" id="countdownLabel">等待提交</span>
+          <strong class="countdown-value" id="countdownValue">--:--:--</strong>
+          <span class="countdown-note" id="countdownNote"></span>
+        </div>
+      </section>
+
+      <!-- 步骤 4 -->
+      <section class="card step" id="statusCard">
+        <div class="step-head">
+          <span class="step-no">4</span>
+          <div>
+            <h2>运行状态与日志</h2>
+            <p class="step-desc">提交只发送一次。结果未知时请先回 WPS 原页核对，不要重复提交。</p>
+          </div>
+          <span class="pill pill-muted" id="taskPill">空闲</span>
+        </div>
+        <p class="task-message" id="taskMessage">还没有任务。</p>
+        <div class="task-meta" id="taskMeta" hidden>
+          <span>目标：<b id="taskTarget"></b></span>
+          <span>服务器时间：<b id="serverClock"></b></span>
+          <span>时钟校准：<b id="clockSkew">0 ms</b></span>
+        </div>
+        <ul class="logs" id="logs"></ul>
+        <div class="row">
+          <button class="btn btn-ghost btn-sm" id="resetBtn" type="button" hidden>核对后重新开始</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <p>本项目与 WPS / 金山办公无关联，仅用于提交你本人有权填写的表单。请勿用于代抢、绕过名额或任何违规用途。</p>
+    <p>登录会话、预填内容与定时任务保存在服务器临时目录，进程重启后可恢复；重新部署或实例重建会清空。会话以明文保存，请勿在公共环境使用。</p>
+  </footer>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <!-- 扫码登录弹窗 -->
+  <div class="modal" id="qrModal" hidden>
+    <div class="modal-box" role="dialog" aria-label="扫码登录 WPS">
+      <div class="modal-head">
+        <strong>扫码登录 WPS</strong>
+        <button class="btn btn-ghost btn-sm" id="qrCloseBtn" type="button" aria-label="关闭">关闭</button>
+      </div>
+      <div class="qr-body">
+        <img class="qr-img" id="qrImg" alt="WPS 登录二维码" hidden>
+        <p class="qr-status" id="qrStatus">正在获取二维码…</p>
+        <p class="hint">用手机 WPS 或微信扫描上方二维码，并在手机上确认登录。登录 Cookie 会自动保存到服务器，无需手动复制。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost btn-sm" id="qrRefreshBtn" type="button">重新获取二维码</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
