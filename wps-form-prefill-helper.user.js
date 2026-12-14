@@ -12,10 +12,10 @@
 // @grant        GM_setClipboard
 // @grant        GM_registerMenuCommand
 // @license      MIT
-// @homepageURL  https://github.com/DreamYuande/wps-form-prefill-helper
-// @supportURL   https://github.com/DreamYuande/wps-form-prefill-helper/issues
-// @downloadURL  https://raw.githubusercontent.com/DreamYuande/wps-form-prefill-helper/main/wps-form-prefill-helper.user.js
-// @updateURL    https://raw.githubusercontent.com/DreamYuande/wps-form-prefill-helper/main/wps-form-prefill-helper.user.js
+// @homepageURL  https://github.com/NoobLLiu/wps-form-prefill-helper_ForZQU
+// @supportURL   https://github.com/NoobLLiu/wps-form-prefill-helper_ForZQU/issues
+// @downloadURL  https://raw.githubusercontent.com/NoobLLiu/wps-form-prefill-helper_ForZQU/main/wps-form-prefill-helper.user.js
+// @updateURL    https://raw.githubusercontent.com/NoobLLiu/wps-form-prefill-helper_ForZQU/main/wps-form-prefill-helper.user.js
 // @noframes
 // ==/UserScript==
 
