@@ -10,7 +10,7 @@
 ## 安装
 
 1. 在 Chrome 或 Edge 中安装 [Tampermonkey](https://www.tampermonkey.net/)。
-2. 点击 **[安装 / 更新脚本](https://raw.githubusercontent.com/DreamYuande/wps-form-prefill-helper/main/wps-form-prefill-helper.user.js)**，在脚本管理器中确认安装。
+2. 点击 **[安装 / 更新脚本](https://raw.githubusercontent.com/NoobLLiu/wps-form-prefill-helper_ForZQU/main/wps-form-prefill-helper.user.js)**，在脚本管理器中确认安装。
 3. 打开支持的表单填写页；已打开的页面请刷新。
 
 支持地址：
